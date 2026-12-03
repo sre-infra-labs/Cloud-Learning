@@ -8,7 +8,8 @@
 /Sql-Queries-Personal/*
 /Sql-Queries-Private/*
 /Sql-Queries-Volatile/*
-/Volatile/*
+Volatile
+volatile
 /Private/*
 /Private/Private.ssmssqlproj
 /Sensitive/Sensitive.ssmssqlproj
