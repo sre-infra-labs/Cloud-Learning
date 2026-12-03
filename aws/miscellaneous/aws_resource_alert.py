@@ -493,8 +493,16 @@ CHECKS = {
 # Delivery
 # --------------------------------------------------------------------------- #
 
-def build_message(rep, forced, cfg):
-    """Return (subject, slack_text, plain_body) for one resource type."""
+def type_table(rep, forced, cfg):
+    """Table of the resources to show for one type (all of them when forced)."""
+    shown = [cells for cells, _ in rep.rows] if forced else rep.breaches
+    if shown:
+        return render_table(rep.headers, shown)
+    return f"No {rep.title.lower()} found in {cfg.region}."
+
+
+def build_slack_text(rep, forced, cfg):
+    """One Slack message for one resource type."""
     breached = len(rep.breaches)
     total = len(rep.rows)
     prefix = "[FORCED] " if forced else ""
@@ -507,20 +515,38 @@ def build_message(rep, forced, cfg):
     if forced:
         summary.append("FORCED alert: thresholds may not be breached; listing all resources of this type.")
 
-    shown = [cells for cells, _ in rep.rows] if forced else rep.breaches
-    if shown:
-        table = render_table(rep.headers, shown)
-    else:
-        table = f"No {rep.title.lower()} found in {cfg.region}."
+    table = type_table(rep, forced, cfg)
     if len(table) > SLACK_TEXT_LIMIT:
         table = table[:SLACK_TEXT_LIMIT] + "\n... (truncated)"
 
-    subject = f"{prefix}AWS {rep.title} alert: {breached} over threshold ({cfg.region})"
     icon = ":rotating_light:" if forced else ":warning:"
-    slack_text = (f"{icon} *{prefix}AWS {rep.title} alert*\n"
-                  + "\n".join(summary) + "\n```\n" + table + "\n```")
-    plain_body = "\n".join(summary) + "\n\n" + table
-    return subject, slack_text, plain_body
+    return (f"{icon} *{prefix}AWS {rep.title} alert*\n"
+            + "\n".join(summary) + "\n```\n" + table + "\n```")
+
+
+def build_email(reports, failed, forced, cfg):
+    """One combined email (subject, body) covering every resource type that breached."""
+    prefix = "[FORCED] " if forced else ""
+    included = [r for r in reports if forced or r.breaches]
+    types_over = [r for r in reports if r.breaches]
+
+    subject = (f"{prefix}AWS resource alert: {len(types_over)} resource type(s) over threshold "
+               f"({cfg.region})")
+    lines = [f"Region: {cfg.region}", ""]
+    if forced:
+        lines.append("FORCED alert: thresholds may not be breached; all resources of each type are listed.")
+        lines.append("")
+
+    for rep in included:
+        lines.append(f"== {rep.title}: {len(rep.breaches)} of {len(rep.rows)} over threshold ==")
+        lines.append(f"Threshold: {rep.rule}")
+        lines.append("")
+        lines.append(type_table(rep, forced, cfg))
+        lines.append("")
+
+    if failed:
+        lines.append("Checks that failed (see the log for details): " + ", ".join(failed))
+    return subject, "\n".join(lines).rstrip() + "\n"
 
 
 def send_slack(url, text):
@@ -557,33 +583,36 @@ def send_email(cfg, subject, body):
         return False
 
 
-def dispatch(rep, cfg):
-    """Apply the alert policy to one report. Returns False if any delivery failed."""
+def dispatch_slack(rep, cfg):
+    """Send one Slack message for one resource type, if it breached or the alert is forced.
+    Returns False if the message failed to send."""
     label = rep.key.upper()
     breached = len(rep.breaches)
     total = len(rep.rows)
 
     if not cfg.force_alert and breached == 0:
-        log.info("[%s] %d checked, none over threshold (%s). No alert sent.", label, total, rep.rule)
+        log.info("[%s] %d checked, none over threshold (%s). No Slack alert sent.", label, total, rep.rule)
         return True
 
-    forced = cfg.force_alert
-    subject, slack_text, body = build_message(rep, forced, cfg)
-    results = []
-    ok = True
-    if "slack" in cfg.channels:
-        sent = send_slack(cfg.slack_webhook_url, slack_text)
-        results.append(f"slack={'sent' if sent else 'FAILED'}")
-        ok &= sent
-    if "email" in cfg.channels:
-        sent = send_email(cfg, subject, body)
-        results.append(f"email={'sent' if sent else 'FAILED'}")
-        ok &= sent
+    sent = send_slack(cfg.slack_webhook_url, build_slack_text(rep, cfg.force_alert, cfg))
+    kind = "FORCED alert" if cfg.force_alert else "Alert"
+    log.info("[%s] %d checked, %d over threshold (%s). Slack %s: %s",
+             label, total, breached, rep.rule, kind, "sent" if sent else "FAILED")
+    return sent
 
-    kind = "FORCED alert" if forced else "Alert"
-    log.info("[%s] %d checked, %d over threshold (%s). %s: %s",
-             label, total, breached, rep.rule, kind, ", ".join(results))
-    return ok
+
+def dispatch_email(reports, failed, cfg):
+    """Send a single combined email for all resource types. Returns False if it failed."""
+    types_over = [r for r in reports if r.breaches]
+    if not cfg.force_alert and not types_over:
+        log.info("No resource type over threshold. No email sent.")
+        return True
+
+    subject, body = build_email(reports, failed, cfg.force_alert, cfg)
+    included = len(reports) if cfg.force_alert else len(types_over)
+    sent = send_email(cfg, subject, body)
+    log.info("Email (%d resource type(s) included): %s", included, "sent" if sent else "FAILED")
+    return sent
 
 
 def make_session(cfg):
@@ -610,16 +639,21 @@ def main():
         log.error("No AWS credentials found: pass --access-key/--access-key-secret or configure the AWS credential chain")
         return 1
 
-    all_ok = True
+    reports, failed = [], []
     for key in cfg.resources:
         try:
-            report = CHECKS[key](session, cfg)
+            reports.append(CHECKS[key](session, cfg))
         except Exception as e:  # one failing resource type must not stop the others
             log.error("[%s] check failed: %s", key.upper(), e)
-            all_ok = False
-            continue
-        all_ok &= dispatch(report, cfg)
-    return 0 if all_ok else 1
+            failed.append(key)
+
+    all_ok = True
+    if "slack" in cfg.channels:
+        for report in reports:
+            all_ok &= dispatch_slack(report, cfg)
+    if "email" in cfg.channels:
+        all_ok &= dispatch_email(reports, failed, cfg)
+    return 0 if all_ok and not failed else 1
 
 
 if __name__ == "__main__":
