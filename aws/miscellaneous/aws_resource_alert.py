@@ -58,7 +58,7 @@ import boto3
 
 log = logging.getLogger("aws_resource_alert")
 
-ALL_RESOURCES = ["ec2", "rds", "aurora", "ecs", "eks", "ebs", "ami", "s3"]
+ALL_RESOURCES = ["ec2", "rds", "aurora", "ecs", "eks", "ebs", "ami", "snapshot", "s3"]
 ALL_CHANNELS = ["slack", "email"]
 DEFAULT_AGE_HOURS = 24.0
 DEFAULT_S3_BUCKET_SIZE_MB = 1024.0
@@ -440,6 +440,27 @@ def check_ami(session, cfg):
     return rep
 
 
+def check_snapshot(session, cfg):
+    ec2 = session.client("ec2")
+    rep = Report("snapshot", "EBS Snapshots", f"owned by this account and older than {cfg.age_hours:g}h",
+                 ["Snapshot ID", "Size (GB)", "Volume ID", "State", "Description", "Created (UTC)", "Age"])
+    for page in ec2.get_paginator("describe_snapshots").paginate(OwnerIds=["self"]):
+        for snap in page["Snapshots"]:
+            created = snap["StartTime"]
+            age = hours_since(created)
+            description = snap.get("Description", "") or "-"
+            rep.rows.append(([
+                snap["SnapshotId"],
+                str(snap["VolumeSize"]),
+                snap.get("VolumeId", "-"),
+                snap["State"],
+                description[:40],
+                fmt_ts(created),
+                fmt_age(age),
+            ], over_age(age, cfg)))
+    return rep
+
+
 def check_s3(session, cfg):
     s3 = session.client("s3")
     rep = Report("s3", "S3 Buckets", f"larger than {cfg.s3_bucket_size_mb:g} MB",
@@ -485,6 +506,7 @@ CHECKS = {
     "eks": check_eks,
     "ebs": check_ebs,
     "ami": check_ami,
+    "snapshot": check_snapshot,
     "s3": check_s3,
 }
 
