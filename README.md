@@ -1,6 +1,21 @@
 # Cloud-Learning
 In this repo, I share my learning regarding cloud providers
 
+# Certification Paths
+- AWS
+  1. Cloud Practitioner (Basic for all)
+  2. CloudOps Engineer Associate (Jr DevOps)
+  3. Developer Associate (Jr DevOps)
+  4. DevOps Engineer Professional (DevOps Engineer, SRE)
+- Azure
+  1. Azure Fundamentals - AZ-900 (Basic for all)
+  2. Azure Administrator Associate - AZ-104 (Jr DevOps, prerequisite for AZ-400)
+  3. Azure DevOps Engineer Expert - AZ-400 (DevOps Engineer, SRE)
+- GCP
+  1. Cloud Digital Leader (Basic for all)
+  2. Associate Cloud Engineer (Jr DevOps)
+  3. Professional Cloud DevOps Engineer (DevOps Engineer, SRE)
+
 # AWS Topics
 - [x] [IAM - Identity & Access Management](https://youtu.be/CH1EhkBzkyo)
 - [x] [VPC - Virtual Private Cloud](https://youtu.be/ZMJV5AIfVBE)
