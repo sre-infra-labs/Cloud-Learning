@@ -21,10 +21,9 @@ In this repo, I share my learning regarding cloud providers
 - [x] [VPC - Virtual Private Cloud](https://youtu.be/ZMJV5AIfVBE)
 - [x] [EC2 - Elastic Compute Cloud](https://youtu.be/Ens8asZLomk)
 - [x] [EBS - Elastic Block Storage](https://youtu.be/zz53IxmODpY)
-- [x] [ELB - Elastic Load Balancer](https://youtu.be/QTTn-RaVZn4)
+- [x] [ELB - Elastic Load Balancer & Auto Scaling Groups](https://youtu.be/QTTn-RaVZn4)
 - [x] [S3 - Simple Storage Service](https://youtu.be/9vK7fwAhVtA)
 - [x] [AMI - Amazon Machine Image](https://youtu.be/GW87ZIK9fJw)
-- [x] Auto Scaling
 - [x] [Lambda](https://youtu.be/NWzfgAw_DYA)
 - [x] [ECS/Fargate - Elastic Container Service](https://youtu.be/kE9crVneLUk)
 - [ ] [EKS](https://www.youtube.com/watch?v=CukYk43agA4)
@@ -38,6 +37,7 @@ In this repo, I share my learning regarding cloud providers
 - [ ] [Global Databases]()
 - [ ] API Gateway
 - [ ] SQS / SNS
+- [ ] [CloudFront](https://youtu.be/akwAv_L1XQ4)
 - [x] CloudWatch
 - [ ] CloudTrail
 - [ ] Security Groups & NACLs
@@ -45,7 +45,9 @@ In this repo, I share my learning regarding cloud providers
 - [ ] Secrets Manager
 - [x] [PostgreSQL Major Version Upgrade - Blue/Green Deployment](https://youtu.be/k3dzrtzC37Q)
 - [x] [PostgreSQL Major Version Upgrade - In Place](https://youtu.be/uihiTuMiTZY)
-- [ ] [Kubernetes](https://youtu.be/rBeyHDKLVqM)
+- [x] [Kubernetes](https://youtu.be/rBeyHDKLVqM)
+- [ ] [JenKins](https://youtu.be/NVaP8qtLm6Q)
+- [ ] [NGinx](https://youtu.be/NTOcdjMs8E4)
 
 # Azure Topics
 - [ ] Microsoft Entra ID (identity, RBAC, managed identities)
@@ -123,4 +125,21 @@ cat ~/.aws/credentials
 # validate access
 aws iam list-users
 ```
+
+## EC2 Commands
+
+```bash
+# get instances filtered by Owner tag
+aws ec2 describe-instances --filters Name=tag:Owner,Values=ajay.dwivedi2007@gmail.com \
+    --query "Reservations[*].Instances[*].{Name:Tags[?Key=='Name']|[0].Value, ID:InstanceId, State:State.Name, PublicIP:PublicIpAddress, PrivateIP:PrivateIpAddress}" --output table
+
+# ssh to ec2 using Instance Connect
+aws ec2-instance-connect ssh --instance-id i-a136838a5c28f75a0 --os-user ec2-user
+
+# ssh to ec2 using AWS SSM Session Manager
+aws ssm start-session --target i-a136838a5c28f75a0
+
+
+```
+
 
