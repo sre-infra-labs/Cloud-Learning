@@ -1,6 +1,52 @@
 # Cloud-Learning
 In this repo, I share my learning regarding cloud providers
 
+## AWS CLI Configuration - https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-configure.html#configure-precedence
+
+```bash
+# validate
+aws iam list-users
+
+# Setup non-default
+aws configure --profile adwivedi
+
+# Setup default
+aws configure
+
+# validate profile
+cat ~/.aws/config
+cat ~/.aws/credentials
+
+# validate access
+aws iam list-users
+```
+
+## EC2 Commands
+
+```bash
+# ssh to ec2 using Instance Connect
+aws ec2-instance-connect ssh --instance-id i-a136838a5c28f75a0 --os-user ec2-user
+
+# ssh to ec2 using AWS SSM Session Manager
+aws ssm start-session --target i-a136838a5c28f75a0
+
+# get instances filtered by Owner tag
+aws ec2 describe-instances --filters Name=tag:Owner,Values=ajay.dwivedi2007@gmail.com \
+    --query "Reservations[*].Instances[*].{Name:Tags[?Key=='Name']|[0].Value, ID:InstanceId, State:State.Name, PublicIP:PublicIpAddress, PrivateIP:PrivateIpAddress}" --output table
+
+# get security rules
+aws ec2 describe-security-group-rules \
+  --filters Name=group-id,Values=sg-aeaefe9b6f5cff963 \
+  --query "SecurityGroupRules[?!IsEgress].{RuleID:SecurityGroupRuleId,Port:FromPort,CIDR:CidrIpv4}" \
+  --output table
+
+terraform import 'module.ec2.aws_vpc_security_group_ingress_rule.custom["0.0.0.0/0_postgres"]' <sgr-id-for-5432>
+terraform import 'module.ec2.aws_vpc_security_group_ingress_rule.custom["0.0.0.0/0_ssh"]' <sgr-id-for-22>
+
+
+```
+
+
 # Certification Paths
 - AWS
   1. Cloud Practitioner (Basic for all)
@@ -106,40 +152,6 @@ In this repo, I share my learning regarding cloud providers
 - [ ] [AI-Assisted Coding Tutorial – OpenClaw, GitHub Copilot, Claude Code, CodeRabbit, Gemini CLI](https://youtu.be/wlpBCazAY9Q)
 - [ ] [How to automate code reviews and testing with GitHub Copilot](https://youtu.be/HDEGFNAUkX8)
 
-## AWS CLI Configuration - https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-configure.html#configure-precedence
 
-```bash
-# validate
-aws iam list-users
-
-# Setup non-default
-aws configure --profile adwivedi
-
-# Setup default
-aws configure
-
-# validate profile
-cat ~/.aws/config
-cat ~/.aws/credentials
-
-# validate access
-aws iam list-users
-```
-
-## EC2 Commands
-
-```bash
-# get instances filtered by Owner tag
-aws ec2 describe-instances --filters Name=tag:Owner,Values=ajay.dwivedi2007@gmail.com \
-    --query "Reservations[*].Instances[*].{Name:Tags[?Key=='Name']|[0].Value, ID:InstanceId, State:State.Name, PublicIP:PublicIpAddress, PrivateIP:PrivateIpAddress}" --output table
-
-# ssh to ec2 using Instance Connect
-aws ec2-instance-connect ssh --instance-id i-a136838a5c28f75a0 --os-user ec2-user
-
-# ssh to ec2 using AWS SSM Session Manager
-aws ssm start-session --target i-a136838a5c28f75a0
-
-
-```
 
 
