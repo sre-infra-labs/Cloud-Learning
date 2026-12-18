@@ -55,111 +55,259 @@ It helps scale up when more capacity is needed and scale down during low usage t
 8. Review and Create
 
 ## EC2 User Data Script
-```bash
-#!/bin/bash
-sudo dnf update -y
 
-# Install Apache web server (httpd)
-sudo dnf install -y httpd
-sudo systemctl start httpd
-sudo systemctl enable httpd
+The user data is the file [ec2--userdata--setup-web-server.sh](ec2--userdata--setup-web-server.sh) in this folder. The commands below pass it to the two EC2 instances and to the launch template.
 
-# Create a simple HTML file to verify the web server is running
-echo "<html><h1>Welcome to Apache Web Server on Amazon Linux - $(hostname)!</h1></html>" > /var/www/html/index.html
-```
+# AWS CLI Commands to Set Up 2 EC2 Instances, an ELB and an ASG
 
-# AWS CLI Commands to setup 2 EC2 instance with http server
+Run these commands from this folder, in one shell session, so the variables carry from one block to the next.
 
-```bash
-# get vpcs
-aws ec2 describe-vpcs \
-    --query "Vpcs[].{Name:Tags[?Key=='Name'].Value|[0], CidrBlock:CidrBlock, VpcId:VpcId}" \
-    --output table
+Each resource has three steps:
+1. **Find**: check whether the resource exists and save its ID.
+2. **Delete**: delete it by ID if it was found.
+3. **Create**: create it and save the new ID.
 
-# get vpc subnets
-aws ec2 describe-subnets \
-    --filter Name=vpc-id,Values=vpc-09788d22466538b2b \
-    --query "Subnets[].{Name:Tags[?Key=='Name'].Value|[0], VpcId:VpcId, CidrBlock:CidrBlock, SubnetId:SubnetId, AZ:AvailabilityZone}" \
-    --output table
+A delete can fail with `DependencyViolation` when another resource still uses it, for example a security group that an instance is attached to. On a re-run, delete in reverse order first: ASG, load balancer, target group, EC2 instances, launch template, then the security groups.
 
-# Find sg using sg_name
-aws ec2 describe-security-groups \
-  --filters "Name=group-name,Values=mywebserver-sg" "Name=vpc-id,Values=vpc-09788d22466538b2b" \
-  --query "SecurityGroups[].{_1__Name: GroupName, _2__GroupId: GroupId, _5__VpcId: VpcId, _4__Description: Description, _3__Rules: join(', ', IpPermissions[].join(' : ', [join('/', [IpProtocol, to_string(FromPort || 'all')]), IpRanges[0].CidrIp || UserIdGroupPairs[0].GroupId || 'none']))}" \
-  --output table
-
-# get instances filtered by Owner tag
-aws ec2 describe-instances --filters Name=tag:Owner,Values=ajay.dwivedi2007@gmail.com \
-    --query "Reservations[*].Instances[*].{Name:Tags[?Key=='Name']|[0].Value, ID:InstanceId, State:State.Name, PublicIP:PublicIpAddress, PrivateIP:PrivateIpAddress}" --output table
-
-# get security rules
-aws ec2 describe-security-group-rules \
-  --filters Name=group-id,Values=sg-aeaefe9b6f5cff963 \
-  --query "SecurityGroupRules[?!IsEgress].{RuleID:SecurityGroupRuleId,Port:FromPort,CIDR:CidrIpv4}" \
-  --output table
-
-# delete or create sg
-aws ec2 delete-security-group --group-id sg-048201086786d85f9
-aws ec2 create-security-group --group-name 'mywebserver-sg' --description 'Allow http(s) & ssh ports for all' --vpc-id 'vpc-09788d22466538b2b' 
-
-# add sg ingress rules
-aws ec2 authorize-security-group-ingress --group-id 'sg-0ec3834808dd136ce' --ip-permissions '{"IpProtocol":"tcp","FromPort":22,"ToPort":22,"IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' '{"IpProtocol":"tcp","FromPort":80,"ToPort":80,"IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' '{"IpProtocol":"tcp","FromPort":443,"ToPort":443,"IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' 
-
-# create ec2 using public subnet & sg
-aws ec2 run-instances --image-id 'ami-0b536f690ea18620e' --instance-type 't2.micro' --key-name 'ssh-key' --no-ebs-optimized --user-data 'redacted-user-data' --network-interfaces '{"SubnetId":"subnet-0f286dd6eb9ea40f5","AssociatePublicIpAddress":true,"DeviceIndex":0,"Groups":["sg-preview-1"]}' --credit-specification '{"CpuCredits":"standard"}' --tag-specifications '{"ResourceType":"instance","Tags":[{"Key":"Name","Value":"mywebserver"}]}' --metadata-options '{"HttpEndpoint":"enabled","HttpPutResponseHopLimit":2,"HttpTokens":"required"}' --private-dns-name-options '{"HostnameType":"ip-name","EnableResourceNameDnsARecord":false,"EnableResourceNameDnsAAAARecord":false}' --count '2' 
-
-```
-
-# AWS CLI Commands to create security group required for ELB
-```bash
-# Find existing sg_id by sg_name & delete it
-aws ec2 describe-security-groups \
-    --filters "Name=group-name,Values=mywebserver-lb-sg" "Name=vpc-id,Values=vpc-09788d22466538b2b" \
-    --query "SecurityGroups[*].GroupId" \
-    --output text
-aws ec2 delete-security-group --group-id sg-0ed103e65050b52c2
-
-# create sg for lb
-aws ec2 create-security-group --group-name 'mywebserver-lb-sg' --description 'Allow ssh & http(s) port for all' --vpc-id 'vpc-09788d22466538b2b' 
-
-# create sg ingress rules
-aws ec2 authorize-security-group-ingress --group-id 'sg-0ed103e65050b52c2' --ip-permissions '{"FromPort":22,"ToPort":22,"IpProtocol":"tcp","IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' '{"FromPort":80,"ToPort":80,"IpProtocol":"tcp","IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' '{"FromPort":443,"ToPort":443,"IpProtocol":"tcp","IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' 
-```
-
-# AWS CLI Commands to create Target Group required for ALB Routing
+## 0. Variables
 
 ```bash
+export AWS_REGION=ap-south-1
 
+VPC_ID=vpc-09788d22466538b2b
+SUBNET_1=subnet-0f286dd6eb9ea40f5
+SUBNET_2=subnet-09e9c5748db70f3f9
+SUBNET_3=subnet-0e4cfb31ff2e760ed
+AMI_ID=ami-0b536f690ea18620e
+INSTANCE_TYPE=t2.micro
+KEY_NAME=ssh-key
+USER_DATA_FILE=ec2--userdata--setup-web-server.sh
+
+WEB_SG_NAME=mywebserver-sg
+LB_SG_NAME=mywebserver-lb-sg
+TG_NAME=mywebserver-lb-tg
+LB_NAME=mywebserver-lb
+LT_NAME=mywebserver-template
+ASG_NAME=mywebserver-asg
 ```
 
-# AWS CLI Commands to create ELB of type ALB.
+## 1. Security Group for the Web Servers
 
 ```bash
-aws elbv2 create-load-balancer --name 'mywebserver-lb' --subnet-mappings '{"SubnetId":"subnet-0f286dd6eb9ea40f5"}' '{"SubnetId":"subnet-09e9c5748db70f3f9"}' '{"SubnetId":"subnet-0e4cfb31ff2e760ed"}' --security-groups 'sg-0062195593775bf99' 'sg-0ed103e65050b52c2' --scheme 'internet-facing' --type 'application' --ip-address-type 'ipv4' 
+# find
+WEB_SG_ID=$(aws ec2 describe-security-groups \
+  --filters "Name=group-name,Values=$WEB_SG_NAME" "Name=vpc-id,Values=$VPC_ID" \
+  --query 'SecurityGroups[].GroupId' --output text)
+echo "web sg: ${WEB_SG_ID:-not found}"
 
-aws elbv2 create-listener --protocol 'HTTP' --port '80' --default-actions '{"Type":"forward","Order":1,"ForwardConfig":{"TargetGroups":[{"Weight":1,"TargetGroupArn":"arn:aws:elasticloadbalancing:ap-south-1:518561007476:targetgroup/mywebserver-lb-tg/2f5d235493949646"}],"TargetGroupStickinessConfig":{"Enabled":false,"DurationSeconds":3600}}}' --load-balancer-arn 'preview-lb-arn' 
+# delete by id
+if [ -n "$WEB_SG_ID" ]; then
+  aws ec2 delete-security-group --group-id "$WEB_SG_ID"
+fi
+
+# create, then allow ssh, http and https
+WEB_SG_ID=$(aws ec2 create-security-group --group-name "$WEB_SG_NAME" \
+  --description 'Allow http(s) & ssh ports for all' --vpc-id "$VPC_ID" \
+  --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$WEB_SG_ID" \
+  --ip-permissions '{"IpProtocol":"tcp","FromPort":22,"ToPort":22,"IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' \
+                   '{"IpProtocol":"tcp","FromPort":80,"ToPort":80,"IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' \
+                   '{"IpProtocol":"tcp","FromPort":443,"ToPort":443,"IpRanges":[{"CidrIp":"0.0.0.0/0"}]}'
 ```
 
-# AWS CLI Commands - Mixed Up
+## 2. Security Group for the Load Balancer
 
 ```bash
-aws elbv2 create-target-group --name 'mywebserver-tg' --target-type 'instance' --health-check-path '/' --healthy-threshold-count '5' --unhealthy-threshold-count '2' --health-check-timeout-seconds '5' --health-check-interval-seconds '30' --matcher '{"HttpCode":"200"}' --port '80' --protocol 'HTTP' --protocol-version 'HTTP1' --ip-address-type 'ipv4' --health-check-port 'traffic-port' --health-check-protocol 'HTTP' --vpc-id 'vpc-09788d22466538b2b' 
-aws elbv2 register-targets --target-group-arn 'arn:aws:elasticloadbalancing:ap-south-1:518561007476:targetgroup/mywebserver-tg/96339de07c395ae8' --targets '{"Id":"i-0fcce21a63f9bef56","Port":80}' '{"Id":"i-050ed6c839b7f06af","Port":80}' 
-aws elbv2 create-target-group --name 'mywebserver-lb-tg' --target-type 'instance' --health-check-path '/' --healthy-threshold-count '5' --unhealthy-threshold-count '2' --health-check-timeout-seconds '5' --health-check-interval-seconds '30' --matcher '{"HttpCode":"200"}' --port '80' --protocol 'HTTP' --protocol-version 'HTTP1' --ip-address-type 'ipv4' --health-check-port 'traffic-port' --health-check-protocol 'HTTP' --vpc-id 'vpc-09788d22466538b2b' 
-aws elbv2 register-targets --target-group-arn 'arn:aws:elasticloadbalancing:ap-south-1:518561007476:targetgroup/mywebserver-lb-tg/2f5d235493949646' --targets '{"Id":"i-0fcce21a63f9bef56","Port":80}' '{"Id":"i-050ed6c839b7f06af","Port":80}' 
-aws elbv2 create-load-balancer --name 'mywebserver-lb' --subnet-mappings '{"SubnetId":"subnet-0f286dd6eb9ea40f5"}' '{"SubnetId":"subnet-09e9c5748db70f3f9"}' '{"SubnetId":"subnet-0e4cfb31ff2e760ed"}' --security-groups 'sg-0062195593775bf99' 'sg-0ed103e65050b52c2' --scheme 'internet-facing' --type 'application' --ip-address-type 'ipv4' 
-aws elbv2 create-listener --protocol 'HTTP' --port '80' --default-actions '{"Type":"forward","Order":1,"ForwardConfig":{"TargetGroups":[{"Weight":1,"TargetGroupArn":"arn:aws:elasticloadbalancing:ap-south-1:518561007476:targetgroup/mywebserver-lb-tg/2f5d235493949646"}],"TargetGroupStickinessConfig":{"Enabled":false,"DurationSeconds":3600},"DefaultSpilloverConfig":{}}}' --load-balancer-arn 'arn:aws:elasticloadbalancing:ap-south-1:518561007476:loadbalancer/app/mywebserver-lb/1e8ba13c8157a90c' 
-aws ec2 create-image --instance-id 'i-0fcce21a63f9bef56' --name 'mywebserver-image' --description '' --no-no-reboot --block-device-mappings '{"DeviceName":"/dev/xvda","Ebs":{"VolumeSize":8,"DeleteOnTermination":true}}' 
-aws ec2 run-instances --image-id 'ami-0787fad545e50bda2' --instance-type 't2.micro' --dry-run --count '1' 
-aws ec2 create-launch-template --launch-template-name 'mywebserver-template' --version-description 'Load Balancing Setup of mywebserver' --launch-template-data '{"KeyName":"ssh-key","ImageId":"ami-0787fad545e50bda2","InstanceType":"t2.micro","SecurityGroupIds":["sg-0ed103e65050b52c2"]}' 
-aws ec2 run-instances --launch-template '{"LaunchTemplateId":"lt-0da5c55fdb5492b6c","Version":"1"}' --dry-run --instance-type 't2.micro' --subnet-id 'subnet-0f286dd6eb9ea40f5' --count '1' 
-aws ec2 run-instances --launch-template '{"LaunchTemplateId":"lt-0da5c55fdb5492b6c","Version":"1"}' --dry-run --instance-type 't2.micro' --subnet-id 'subnet-0e4cfb31ff2e760ed' --count '1' 
-aws ec2 run-instances --launch-template '{"LaunchTemplateId":"lt-0da5c55fdb5492b6c","Version":"1"}' --dry-run --instance-type 't2.micro' --subnet-id 'subnet-09e9c5748db70f3f9' --count '1' 
-aws autoscaling create-auto-scaling-group --auto-scaling-group-name 'mywebserver-asg' --max-size '3' --min-size '1' --desired-capacity '2' --health-check-grace-period '300' --default-instance-warmup '-1' --launch-template '{"LaunchTemplateId":"lt-0da5c55fdb5492b6c","Version":"$Default"}' --availability-zone-distribution '{"CapacityDistributionStrategy":"balanced-best-effort"}' --capacity-reservation-specification '{"CapacityReservationPreference":"default"}' --vpc-zone-identifier 'subnet-0f286dd6eb9ea40f5,subnet-0e4cfb31ff2e760ed,subnet-09e9c5748db70f3f9' --health-check-type 'ELB' --target-group-arns 'arn:aws:elasticloadbalancing:ap-south-1:518561007476:targetgroup/mywebserver-lb-tg/2f5d235493949646' --no-new-instances-protected-from-scale-in --deletion-protection 'none' 
-aws autoscaling delete-auto-scaling-group --auto-scaling-group-name 'mywebserver-asg' --force-delete 
-aws ec2 deregister-image --image-id 'ami-0787fad545e50bda2' --delete-associated-snapshots 
-aws elbv2 delete-target-group --target-group-arn 'arn:aws:elasticloadbalancing:ap-south-1:518561007476:targetgroup/mywebserver-lb-tg/2f5d235493949646' 
+# find
+LB_SG_ID=$(aws ec2 describe-security-groups \
+  --filters "Name=group-name,Values=$LB_SG_NAME" "Name=vpc-id,Values=$VPC_ID" \
+  --query 'SecurityGroups[].GroupId' --output text)
+echo "lb sg: ${LB_SG_ID:-not found}"
+
+# delete by id
+if [ -n "$LB_SG_ID" ]; then
+  aws ec2 delete-security-group --group-id "$LB_SG_ID"
+fi
+
+# create, then allow http and https from anywhere
+LB_SG_ID=$(aws ec2 create-security-group --group-name "$LB_SG_NAME" \
+  --description 'Allow http(s) ports for all' --vpc-id "$VPC_ID" \
+  --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$LB_SG_ID" \
+  --ip-permissions '{"IpProtocol":"tcp","FromPort":80,"ToPort":80,"IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' \
+                   '{"IpProtocol":"tcp","FromPort":443,"ToPort":443,"IpRanges":[{"CidrIp":"0.0.0.0/0"}]}'
+```
+
+## 3. Two EC2 Instances
+
+Each instance gets the user data from `$USER_DATA_FILE`. The two instances go in different subnets.
+
+```bash
+# find
+OLD_EC2_IDS=$(aws ec2 describe-instances \
+  --filters "Name=tag:Name,Values=mywebserver-1,mywebserver-2" \
+            "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+  --query 'Reservations[].Instances[].InstanceId' --output text)
+echo "existing ec2: ${OLD_EC2_IDS:-none}"
+
+# delete by id, then wait until they are gone
+if [ -n "$OLD_EC2_IDS" ]; then
+  aws ec2 terminate-instances --instance-ids $OLD_EC2_IDS
+  aws ec2 wait instance-terminated --instance-ids $OLD_EC2_IDS
+fi
+
+# create instance 1 in subnet 1
+EC2_1_ID=$(aws ec2 run-instances --image-id "$AMI_ID" --instance-type "$INSTANCE_TYPE" \
+  --key-name "$KEY_NAME" --subnet-id "$SUBNET_1" --security-group-ids "$WEB_SG_ID" \
+  --associate-public-ip-address --user-data "file://$USER_DATA_FILE" \
+  --metadata-options HttpTokens=required,HttpPutResponseHopLimit=2 \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=mywebserver-1}]' \
+  --query 'Instances[0].InstanceId' --output text)
+
+# create instance 2 in subnet 2
+EC2_2_ID=$(aws ec2 run-instances --image-id "$AMI_ID" --instance-type "$INSTANCE_TYPE" \
+  --key-name "$KEY_NAME" --subnet-id "$SUBNET_2" --security-group-ids "$WEB_SG_ID" \
+  --associate-public-ip-address --user-data "file://$USER_DATA_FILE" \
+  --metadata-options HttpTokens=required,HttpPutResponseHopLimit=2 \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=mywebserver-2}]' \
+  --query 'Instances[0].InstanceId' --output text)
+
+aws ec2 wait instance-running --instance-ids "$EC2_1_ID" "$EC2_2_ID"
+```
+
+## 4. Target Group
+
+```bash
+# find
+TG_ARN=$(aws elbv2 describe-target-groups \
+  --query "TargetGroups[?TargetGroupName=='$TG_NAME'].TargetGroupArn" --output text)
+echo "target group: ${TG_ARN:-not found}"
+
+# delete by arn (fails if a listener still uses it, so run section 5 first on a re-run)
+if [ -n "$TG_ARN" ]; then
+  aws elbv2 delete-target-group --target-group-arn "$TG_ARN"
+fi
+
+# create
+TG_ARN=$(aws elbv2 create-target-group --name "$TG_NAME" \
+  --protocol HTTP --port 80 --vpc-id "$VPC_ID" --target-type instance \
+  --health-check-protocol HTTP --health-check-path / --matcher HttpCode=200 \
+  --query 'TargetGroups[0].TargetGroupArn' --output text)
+
+# attach the two instances
+aws elbv2 register-targets --target-group-arn "$TG_ARN" \
+  --targets Id="$EC2_1_ID",Port=80 Id="$EC2_2_ID",Port=80
+```
+
+## 5. Application Load Balancer and Listener
+
+The listener is deleted together with its load balancer, so the delete step covers both.
+
+```bash
+# find
+LB_ARN=$(aws elbv2 describe-load-balancers \
+  --query "LoadBalancers[?LoadBalancerName=='$LB_NAME'].LoadBalancerArn" --output text)
+echo "load balancer: ${LB_ARN:-not found}"
+
+# delete by arn, then wait until it is gone
+if [ -n "$LB_ARN" ]; then
+  aws elbv2 delete-load-balancer --load-balancer-arn "$LB_ARN"
+  aws elbv2 wait load-balancers-deleted --load-balancer-arns "$LB_ARN"
+fi
+
+# create the internet-facing ALB across 3 subnets
+LB_ARN=$(aws elbv2 create-load-balancer --name "$LB_NAME" \
+  --subnets "$SUBNET_1" "$SUBNET_2" "$SUBNET_3" --security-groups "$LB_SG_ID" \
+  --scheme internet-facing --type application --ip-address-type ipv4 \
+  --query 'LoadBalancers[0].LoadBalancerArn' --output text)
+aws elbv2 wait load-balancer-available --load-balancer-arns "$LB_ARN"
+
+# create the listener on port 80 that forwards to the target group
+aws elbv2 create-listener --load-balancer-arn "$LB_ARN" --protocol HTTP --port 80 \
+  --default-actions Type=forward,TargetGroupArn="$TG_ARN"
+```
+
+## 6. Launch Template
+
+The launch template holds the same settings as the EC2 instances, including the user data. AWS requires user data in a launch template to be base64-encoded, so the command encodes the file first.
+
+The network interface sets `AssociatePublicIpAddress=true` and attaches the web security group. The subnets do not auto-assign public IPs and the VPC has no NAT gateway, so without a public IP the instances cannot reach the package repositories and `dnf install httpd` fails. The security group goes inside `NetworkInterfaces` because the two cannot be set at the top level together.
+
+```bash
+# find
+LT_ID=$(aws ec2 describe-launch-templates \
+  --query "LaunchTemplates[?LaunchTemplateName=='$LT_NAME'].LaunchTemplateId" --output text)
+echo "launch template: ${LT_ID:-not found}"
+
+# delete by id
+if [ -n "$LT_ID" ]; then
+  aws ec2 delete-launch-template --launch-template-id "$LT_ID"
+fi
+
+# create, with user data from file (base64-encoded)
+USER_DATA_B64=$(base64 -w 0 "$USER_DATA_FILE")
+LT_ID=$(aws ec2 create-launch-template --launch-template-name "$LT_NAME" \
+  --version-description 'Load balancing setup of mywebserver' \
+  --launch-template-data "{\"ImageId\":\"$AMI_ID\",\"InstanceType\":\"$INSTANCE_TYPE\",\"KeyName\":\"$KEY_NAME\",\"NetworkInterfaces\":[{\"DeviceIndex\":0,\"AssociatePublicIpAddress\":true,\"Groups\":[\"$WEB_SG_ID\"]}],\"UserData\":\"$USER_DATA_B64\",\"TagSpecifications\":[{\"ResourceType\":\"instance\",\"Tags\":[{\"Key\":\"Name\",\"Value\":\"mywebserver-asg\"}]}]}" \
+  --query 'LaunchTemplate.LaunchTemplateId' --output text)
+```
+
+## 7. Auto Scaling Group
+
+```bash
+# find
+ASG_FOUND=$(aws autoscaling describe-auto-scaling-groups \
+  --auto-scaling-group-names "$ASG_NAME" \
+  --query 'AutoScalingGroups[].AutoScalingGroupName' --output text)
+echo "asg: ${ASG_FOUND:-not found}"
+
+# delete by name (--force-delete also terminates its instances)
+if [ -n "$ASG_FOUND" ]; then
+  aws autoscaling delete-auto-scaling-group --auto-scaling-group-name "$ASG_NAME" --force-delete
+fi
+
+# create, attached to the target group and spread across the 3 subnets
+aws autoscaling create-auto-scaling-group --auto-scaling-group-name "$ASG_NAME" \
+  --launch-template "LaunchTemplateId=$LT_ID,Version=1" \
+  --min-size 1 --max-size 3 --desired-capacity 2 \
+  --vpc-zone-identifier "$SUBNET_1,$SUBNET_2,$SUBNET_3" \
+  --target-group-arns "$TG_ARN" \
+  --health-check-type ELB --health-check-grace-period 120
+```
+
+The ASG launches its own two instances and registers them with the target group. The two instances from section 3 are also registered in section 4, so the target group ends up with four instances. If you want only the ASG instances behind the load balancer, skip the `register-targets` command in section 4.
+
+
+## 8. Delete the previous manually created EC2 Instances
+
+```bash
+# find
+OLD_EC2_IDS=$(aws ec2 describe-instances \
+  --filters "Name=tag:Name,Values=mywebserver-1,mywebserver-2" \
+            "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+  --query 'Reservations[].Instances[].InstanceId' --output text)
+echo "existing ec2: ${OLD_EC2_IDS:-none}"
+
+# delete by id, then wait until they are gone
+if [ -n "$OLD_EC2_IDS" ]; then
+  aws ec2 terminate-instances --instance-ids $OLD_EC2_IDS
+  aws ec2 wait instance-terminated --instance-ids $OLD_EC2_IDS
+fi
+
+# delete another ec2 instance just to see ASG detecting the UnHealthy state, and spinning up new instances using template
+aws ec2 terminate-instances --instance-ids i-06c0fe51812266301 i-0d5c3229480d2515c
 ```
 
 
+# Verify the Setup
 
+```bash
+# health of each target
+aws elbv2 describe-target-health --target-group-arn "$TG_ARN" \
+  --query 'TargetHealthDescriptions[].{Id:Target.Id,State:TargetHealth.State}' --output table
+
+# DNS name of the load balancer, then request the page
+LB_DNS=$(aws elbv2 describe-load-balancers --load-balancer-arns "$LB_ARN" \
+  --query 'LoadBalancers[0].DNSName' --output text)
+curl -s "http://$LB_DNS"
+```
