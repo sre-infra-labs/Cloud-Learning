@@ -71,18 +71,39 @@ echo "<html><h1>Welcome to Apache Web Server on Amazon Linux - $(hostname)!</h1>
 # AWS CLI Commands to setup 2 EC2 instance with http server
 
 ```bash
-# Find existing sg_id by sg_name & delete it
-aws ec2 describe-security-groups \
-    --filters "Name=group-name,Values=mywebserver-sg" "Name=vpc-id,Values=vpc-09788d22466538b2b" \
-    --query "SecurityGroups[*].GroupId" \
-    --output text
-aws ec2 delete-security-group --group-id sg-048201086786d85f9
+# get vpcs
+aws ec2 describe-vpcs \
+    --query "Vpcs[].{Name:Tags[?Key=='Name'].Value|[0], CidrBlock:CidrBlock, VpcId:VpcId}" \
+    --output table
 
-# create sg
+# get vpc subnets
+aws ec2 describe-subnets \
+    --filter Name=vpc-id,Values=vpc-09788d22466538b2b \
+    --query "Subnets[].{Name:Tags[?Key=='Name'].Value|[0], VpcId:VpcId, CidrBlock:CidrBlock, SubnetId:SubnetId, AZ:AvailabilityZone}" \
+    --output table
+
+# Find sg using sg_name
+aws ec2 describe-security-groups \
+  --filters "Name=group-name,Values=mywebserver-sg" "Name=vpc-id,Values=vpc-09788d22466538b2b" \
+  --query "SecurityGroups[].{_1__Name: GroupName, _2__GroupId: GroupId, _5__VpcId: VpcId, _4__Description: Description, _3__Rules: join(', ', IpPermissions[].join(' : ', [join('/', [IpProtocol, to_string(FromPort || 'all')]), IpRanges[0].CidrIp || UserIdGroupPairs[0].GroupId || 'none']))}" \
+  --output table
+
+# get instances filtered by Owner tag
+aws ec2 describe-instances --filters Name=tag:Owner,Values=ajay.dwivedi2007@gmail.com \
+    --query "Reservations[*].Instances[*].{Name:Tags[?Key=='Name']|[0].Value, ID:InstanceId, State:State.Name, PublicIP:PublicIpAddress, PrivateIP:PrivateIpAddress}" --output table
+
+# get security rules
+aws ec2 describe-security-group-rules \
+  --filters Name=group-id,Values=sg-aeaefe9b6f5cff963 \
+  --query "SecurityGroupRules[?!IsEgress].{RuleID:SecurityGroupRuleId,Port:FromPort,CIDR:CidrIpv4}" \
+  --output table
+
+# delete or create sg
+aws ec2 delete-security-group --group-id sg-048201086786d85f9
 aws ec2 create-security-group --group-name 'mywebserver-sg' --description 'Allow http(s) & ssh ports for all' --vpc-id 'vpc-09788d22466538b2b' 
 
 # add sg ingress rules
-aws ec2 authorize-security-group-ingress --group-id 'sg-preview-1' --ip-permissions '{"IpProtocol":"tcp","FromPort":22,"ToPort":22,"IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' '{"IpProtocol":"tcp","FromPort":80,"ToPort":80,"IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' '{"IpProtocol":"tcp","FromPort":443,"ToPort":443,"IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' 
+aws ec2 authorize-security-group-ingress --group-id 'sg-0ec3834808dd136ce' --ip-permissions '{"IpProtocol":"tcp","FromPort":22,"ToPort":22,"IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' '{"IpProtocol":"tcp","FromPort":80,"ToPort":80,"IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' '{"IpProtocol":"tcp","FromPort":443,"ToPort":443,"IpRanges":[{"CidrIp":"0.0.0.0/0"}]}' 
 
 # create ec2 using public subnet & sg
 aws ec2 run-instances --image-id 'ami-0b536f690ea18620e' --instance-type 't2.micro' --key-name 'ssh-key' --no-ebs-optimized --user-data 'redacted-user-data' --network-interfaces '{"SubnetId":"subnet-0f286dd6eb9ea40f5","AssociatePublicIpAddress":true,"DeviceIndex":0,"Groups":["sg-preview-1"]}' --credit-specification '{"CpuCredits":"standard"}' --tag-specifications '{"ResourceType":"instance","Tags":[{"Key":"Name","Value":"mywebserver"}]}' --metadata-options '{"HttpEndpoint":"enabled","HttpPutResponseHopLimit":2,"HttpTokens":"required"}' --private-dns-name-options '{"HostnameType":"ip-name","EnableResourceNameDnsARecord":false,"EnableResourceNameDnsAAAARecord":false}' --count '2' 
