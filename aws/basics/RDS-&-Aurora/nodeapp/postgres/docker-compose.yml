@@ -1,0 +1,20 @@
+# Contact App -> RDS PostgreSQL backend
+# Run:  cp .env.example .env   (edit values)   then   docker compose up -d --build
+services:
+  contact-app:
+    build:
+      context: ../app
+    image: contact-app:postgres
+    container_name: contact-app-postgres
+    environment:
+      DB_ENGINE: postgres
+      DB_HOST: ${DB_HOST:?set DB_HOST in .env (RDS PostgreSQL endpoint)}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-dba}
+      DB_USER: ${DB_USER:-admin}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      DB_SSL: ${DB_SSL:-true}
+      PORT: 3000
+    ports:
+      - "${APP_PORT:-80}:3000"
+    restart: unless-stopped

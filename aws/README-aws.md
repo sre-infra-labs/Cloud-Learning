@@ -67,6 +67,54 @@ terraform import 'module.ec2.aws_vpc_security_group_ingress_rule.custom["0.0.0.0
 ```
 
 
+# To remove VPC & all resource dependent on it.
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+VPC_ID="vpc-d03a6e4b"
+# Floci only. For real AWS, leave ENDPOINT empty.
+ENDPOINT="--endpoint-url http://localhost:4566"
+export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=ap-south-1
+EC2="aws $ENDPOINT ec2"
+
+# 0. Anything still using the VPC blocks deletion (instances, RDS, ELB, Lambda, etc.)
+$EC2 describe-network-interfaces --filters Name=vpc-id,Values="$VPC_ID" \
+  --query 'NetworkInterfaces[].{id:NetworkInterfaceId,desc:Description}' --output table
+
+# 1. Detach and delete internet gateways
+for igw in $($EC2 describe-internet-gateways --filters Name=attachment.vpc-id,Values="$VPC_ID" \
+  --query 'InternetGateways[].InternetGatewayId' --output text); do
+  $EC2 detach-internet-gateway --internet-gateway-id "$igw" --vpc-id "$VPC_ID"
+  $EC2 delete-internet-gateway --internet-gateway-id "$igw"
+done
+
+# 2. Delete subnets
+for subnet in $($EC2 describe-subnets --filters Name=vpc-id,Values="$VPC_ID" \
+  --query 'Subnets[].SubnetId' --output text); do
+  $EC2 delete-subnet --subnet-id "$subnet"
+done
+
+# 3. Delete non-main route tables (main route table goes with the VPC)
+for rt in $($EC2 describe-route-tables --filters Name=vpc-id,Values="$VPC_ID" \
+  --query 'RouteTables[?Associations[0].Main!=`true`].RouteTableId' --output text); do
+  $EC2 delete-route-table --route-table-id "$rt"
+done
+
+# 4. Delete security groups except "default" (retry, since groups can reference each other)
+for attempt in 1 2 3; do
+  for sg in $($EC2 describe-security-groups --filters Name=vpc-id,Values="$VPC_ID" \
+    --query 'SecurityGroups[?GroupName!=`default`].GroupId' --output text); do
+    $EC2 delete-security-group --group-id "$sg" 2>/dev/null || true
+  done
+done
+
+# 5. Delete the VPC (its default security group is removed with it)
+$EC2 delete-vpc --vpc-id "$VPC_ID"
+```
+
+
 # Certification Paths
 - AWS
   1. Cloud Practitioner (Basic for all)

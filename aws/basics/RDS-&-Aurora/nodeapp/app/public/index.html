@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Contact App</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Arial, Helvetica, sans-serif;
+      background: linear-gradient(135deg, #f0a878 0%, #f0b585 50%, #d9b0a8 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 60px 16px;
+    }
+    .card {
+      width: 100%;
+      max-width: 630px;
+      background: rgba(255, 255, 255, 0.25);
+      border-radius: 16px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
+      padding: 40px 36px;
+    }
+    h1 {
+      text-align: center;
+      color: #fff;
+      font-size: 48px;
+      margin: 0 0 36px;
+      text-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
+    }
+    input[type="text"] {
+      width: 100%;
+      padding: 18px 20px;
+      font-size: 20px;
+      border: none;
+      border-radius: 8px;
+      background: #e8eef9;
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
+      margin-bottom: 18px;
+      outline: none;
+    }
+    input[type="text"]:focus { box-shadow: 0 0 0 3px rgba(217, 58, 133, 0.5); }
+    .btn {
+      display: block;
+      width: 100%;
+      padding: 18px;
+      font-size: 22px;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      background: linear-gradient(90deg, #ec7430 0%, #d93a85 100%);
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
+      margin-bottom: 18px;
+    }
+    .btn:hover { opacity: 0.92; }
+    .btn.danger { background: linear-gradient(90deg, #b8323a 0%, #7d1d4f 100%); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .msg {
+      min-height: 24px;
+      text-align: center;
+      color: #fff;
+      font-size: 18px;
+      font-weight: bold;
+      margin: 6px 0 12px;
+    }
+    .msg.error { color: #7d1d1d; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: rgba(255, 255, 255, 0.85);
+      border-radius: 8px;
+      overflow: hidden;
+      font-size: 18px;
+      margin-top: 8px;
+    }
+    th, td { padding: 12px 14px; text-align: left; border-bottom: 1px solid #f0d8c8; }
+    th { background: rgba(217, 58, 133, 0.15); }
+    td.check, th.check { width: 44px; text-align: center; }
+    td.check input { width: 18px; height: 18px; cursor: pointer; }
+    tr.empty td { text-align: center; color: #666; }
+    .footer { margin-top: 24px; color: #fff; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Contact App</h1>
+
+    <input id="username" type="text" placeholder="Enter username (e.g. raju@email.com)" maxlength="100" autocomplete="off">
+    <button id="addBtn" class="btn">Add Username</button>
+    <button id="showBtn" class="btn">Show All Contacts</button>
+
+    <div id="msg" class="msg"></div>
+
+    <div id="listArea" hidden>
+      <table>
+        <thead>
+          <tr>
+            <th class="check"><input type="checkbox" id="selectAll" title="Select all"></th>
+            <th>ID</th>
+            <th>Username</th>
+            <th>Added</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <button id="deleteBtn" class="btn danger" style="margin-top:18px">Delete Selected</button>
+    </div>
+  </div>
+
+  <div class="footer">Node.js + Express &middot; RDS backend</div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const msg = $('msg');
+
+    function say(text, isError = false) {
+      msg.textContent = text;
+      msg.className = 'msg' + (isError ? ' error' : '');
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, {
+        headers: { 'Content-Type': 'application/json' },
+        ...options,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+      return data;
+    }
+
+    function selectedIds() {
+      return [...document.querySelectorAll('.row-check:checked')].map((c) => Number(c.value));
+    }
+
+    function renderRows(contacts) {
+      const body = $('rows');
+      body.innerHTML = '';
+      if (contacts.length === 0) {
+        body.innerHTML = '<tr class="empty"><td colspan="4">No contacts yet.</td></tr>';
+        $('selectAll').checked = false;
+        return;
+      }
+      for (const c of contacts) {
+        const tr = document.createElement('tr');
+        const added = new Date(c.created_at).toLocaleString();
+        tr.innerHTML = `
+          <td class="check"><input type="checkbox" class="row-check" value="${c.id}"></td>
+          <td>${c.id}</td>
+          <td></td>
+          <td>${added}</td>`;
+        tr.children[2].textContent = c.username; // textContent avoids HTML injection
+        body.appendChild(tr);
+      }
+      $('selectAll').checked = false;
+    }
+
+    async function loadContacts() {
+      const contacts = await api('/api/contacts');
+      $('listArea').hidden = false;
+      renderRows(contacts);
+      return contacts.length;
+    }
+
+    $('addBtn').addEventListener('click', async () => {
+      const input = $('username');
+      try {
+        const c = await api('/api/contacts', {
+          method: 'POST',
+          body: JSON.stringify({ username: input.value }),
+        });
+        input.value = '';
+        say(`Added "${c.username}" (id ${c.id}).`);
+        if (!$('listArea').hidden) await loadContacts();
+      } catch (err) {
+        say(err.message, true);
+      }
+    });
+
+    $('username').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('addBtn').click();
+    });
+
+    $('showBtn').addEventListener('click', async () => {
+      try {
+        const n = await loadContacts();
+        say(`${n} contact(s) found.`);
+      } catch (err) {
+        say(err.message, true);
+      }
+    });
+
+    $('selectAll').addEventListener('change', (e) => {
+      document.querySelectorAll('.row-check').forEach((c) => (c.checked = e.target.checked));
+    });
+
+    $('deleteBtn').addEventListener('click', async () => {
+      const ids = selectedIds();
+      if (ids.length === 0) return say('Select one or more contacts to delete.', true);
+      if (!confirm(`Delete ${ids.length} contact(s)?`)) return;
+      try {
+        const { deleted } = await api('/api/contacts/delete', {
+          method: 'POST',
+          body: JSON.stringify({ ids }),
+        });
+        say(`Deleted ${deleted} contact(s).`);
+        await loadContacts();
+      } catch (err) {
+        say(err.message, true);
+      }
+    });
+  </script>
+</body>
+</html>
