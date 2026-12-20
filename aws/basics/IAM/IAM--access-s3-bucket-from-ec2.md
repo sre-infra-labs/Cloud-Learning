@@ -12,6 +12,10 @@
 
 ```bash
 export BUCKET=my-app-bucket-demo-001
+
+# Check whether the bucket already exists (empty output = not there yet)
+aws s3api list-buckets --query "Buckets[?Name=='$BUCKET'].Name" --output text
+
 aws s3api create-bucket --bucket "$BUCKET" \
   --create-bucket-configuration LocationConstraint=ap-south-1
 ```
@@ -37,6 +41,9 @@ EOF
 ### Step 3: Create the role
 
 ```bash
+# Check whether the role already exists (NoSuchEntity = not there yet)
+aws iam get-role --role-name ec2-s3-access-role --query "Role.Arn" --output text
+
 aws iam create-role --role-name ec2-s3-access-role \
   --assume-role-policy-document file://trust.json
 ```
@@ -73,6 +80,10 @@ EOF
 ### Step 5: Attach the policy to the role
 
 ```bash
+# Check which inline policies the role already has, and the current document if it exists
+aws iam list-role-policies --role-name ec2-s3-access-role
+aws iam get-role-policy --role-name ec2-s3-access-role --policy-name s3-bucket-access
+
 aws iam put-role-policy --role-name ec2-s3-access-role \
   --policy-name s3-bucket-access --policy-document file://s3-policy.json
 ```
@@ -83,6 +94,9 @@ aws iam put-role-policy --role-name ec2-s3-access-role \
 EC2 attaches instance profiles, not roles directly.
 
 ```bash
+# Check whether the profile already exists and which roles it holds (NoSuchEntity = not there yet)
+aws iam get-instance-profile --instance-profile-name ec2-s3-access-profile
+
 aws iam create-instance-profile --instance-profile-name ec2-s3-access-profile
 aws iam add-role-to-instance-profile \
   --instance-profile-name ec2-s3-access-profile \
@@ -95,6 +109,10 @@ Checkpoint: `aws iam get-instance-profile --instance-profile-name ec2-s3-access-
 ### Step 7: Attach the profile to the instance (needs a running instance)
 
 ```bash
+# Check the instance's current profile (empty = none attached yet)
+aws ec2 describe-iam-instance-profile-associations \
+  --filters Name=instance-id,Values=i-0a05d918437ced6df
+
 aws ec2 associate-iam-instance-profile \
   --instance-id i-0a05d918437ced6df \
   --iam-instance-profile Name=ec2-s3-access-profile
@@ -111,8 +129,9 @@ ssh root@10.0.101.15 -i ~/.ssh/floci-ssh-key.pem
 
 # For floci, update AWS_ENDPOINT_URL temporarily
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
-export AWS_ENDPOINT_URL=http://172.19.0.2:4566
-export AWS_EC2_METADATA_SERVICE_ENDPOINT=http://172.19.0.2:9169
+export AWS_DEFAULT_REGION=ap-south-1
+export AWS_ENDPOINT_URL=http://floci-aws:4566
+export AWS_EC2_METADATA_SERVICE_ENDPOINT=http://floci-aws:9169
 aws sts get-caller-identity
 
 # For floci, add AWS_ENDPOINT_URL in profile.d
