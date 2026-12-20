@@ -11,7 +11,11 @@
 ### Step 1: Create the bucket
 
 ```bash
-export BUCKET=my-app-bucket-demo-001
+export BUCKET="backups--ajaydwivedi"
+export BUCKET_PREFIX="pgbackrest"
+export IAM_ROLE_NAME="pgbackrest-on-ec2-access-s3-role"
+export IAM_ROLE_PERMISSIONS_POLICY_NAME="pgbackrest-on-ec2-access-s3-policy"
+export INSTANCE_PROFILE="pgbackrest-on-ec2-access-s3-profile"
 
 # Check whether the bucket already exists (empty output = not there yet)
 aws s3api list-buckets --query "Buckets[?Name=='$BUCKET'].Name" --output text
@@ -29,6 +33,7 @@ cat > trust.json <<'EOF'
 {
   "Version": "2012-10-17",
   "Statement": [{
+    "Sid": "AllowEC2InstanceAssumePgbackrest",
     "Effect": "Allow",
     "Principal": {"Service": "ec2.amazonaws.com"},
     "Action": "sts:AssumeRole"
@@ -41,11 +46,17 @@ EOF
 ### Step 3: Create the role
 
 ```bash
-# Check whether the role already exists (NoSuchEntity = not there yet)
-aws iam get-role --role-name ec2-s3-access-role --query "Role.Arn" --output text
+export BUCKET="backups--ajaydwivedi"
+export BUCKET_PREFIX="pgbackrest"
+export IAM_ROLE_NAME="pgbackrest-on-ec2-access-s3-role"
+export IAM_ROLE_PERMISSIONS_POLICY_NAME="pgbackrest-on-ec2-access-s3-policy"
+export INSTANCE_PROFILE="pgbackrest-on-ec2-access-s3-profile"
 
-aws iam create-role --role-name ec2-s3-access-role \
-  --assume-role-policy-document file://trust.json
+# Check whether the role already exists (NoSuchEntity = not there yet)
+aws iam get-role --role-name $IAM_ROLE_NAME --query "Role.Arn" --output text
+aws iam get-role --role-name "$IAM_ROLE_NAME" --query "Role.AssumeRolePolicyDocument"
+
+aws iam create-role --role-name $IAM_ROLE_NAME --assume-role-policy-document file://trust.json
 ```
 
 
@@ -54,7 +65,12 @@ aws iam create-role --role-name ec2-s3-access-role \
 Least privilege: list and read/write only this one bucket.
 
 ```bash
-export BUCKET=my-app-bucket-demo-001
+export BUCKET="backups--ajaydwivedi"
+export BUCKET_PREFIX="pgbackrest"
+export IAM_ROLE_NAME="pgbackrest-on-ec2-access-s3-role"
+export IAM_ROLE_PERMISSIONS_POLICY_NAME="pgbackrest-on-ec2-access-s3-policy"
+export INSTANCE_PROFILE="pgbackrest-on-ec2-access-s3-profile"
+
 cat > s3-policy.json <<EOF
 {
   "Version": "2012-10-17",
@@ -62,16 +78,25 @@ cat > s3-policy.json <<EOF
     {
       "Effect": "Allow",
       "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::${BUCKET}"
+      "Resource": "arn:aws:s3:::${BUCKET}",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": [
+            "${BUCKET_PREFIX}",
+            "${BUCKET_PREFIX}/*"
+          ]
+        }
+      }
     },
     {
       "Effect": "Allow",
       "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::${BUCKET}/*"
+      "Resource": "arn:aws:s3:::${BUCKET}/${BUCKET_PREFIX}/*"
     }
   ]
 }
 EOF
+
 ```
 
 **ListBucket** applies to the bucket ARN. The object actions apply to `bucket/*`. Mixing those up is the most common mistake here.
@@ -80,12 +105,26 @@ EOF
 ### Step 5: Attach the policy to the role
 
 ```bash
-# Check which inline policies the role already has, and the current document if it exists
-aws iam list-role-policies --role-name ec2-s3-access-role
-aws iam get-role-policy --role-name ec2-s3-access-role --policy-name s3-bucket-access
+export BUCKET="backups--ajaydwivedi"
+export BUCKET_PREFIX="pgbackrest"
+export IAM_ROLE_NAME="pgbackrest-on-ec2-access-s3-role"
+export IAM_ROLE_PERMISSIONS_POLICY_NAME="pgbackrest-on-ec2-access-s3-policy"
+export INSTANCE_PROFILE="pgbackrest-on-ec2-access-s3-profile"
 
-aws iam put-role-policy --role-name ec2-s3-access-role \
-  --policy-name s3-bucket-access --policy-document file://s3-policy.json
+# Check managed policy & if its attached
+aws iam list-policies --query "Policies[?PolicyName=='${IAM_ROLE_PERMISSIONS_POLICY_NAME}'].[PolicyName,Arn]" --output table
+aws iam list-attached-role-policies --role-name $IAM_ROLE_NAME
+
+# Create policy
+POLICY_ARN=$(aws iam create-policy \
+  --policy-name $IAM_ROLE_PERMISSIONS_POLICY_NAME --policy-document file://s3-policy.json \
+  --query "Policy.Arn" --output text)
+echo "Created Policy ARN: $POLICY_ARN"
+
+# Attach the policy to the IAM Role
+aws iam attach-role-policy \
+  --role-name $IAM_ROLE_NAME \
+  --policy-arn "$POLICY_ARN"
 ```
 
 
@@ -94,28 +133,40 @@ aws iam put-role-policy --role-name ec2-s3-access-role \
 EC2 attaches instance profiles, not roles directly.
 
 ```bash
-# Check whether the profile already exists and which roles it holds (NoSuchEntity = not there yet)
-aws iam get-instance-profile --instance-profile-name ec2-s3-access-profile
+export BUCKET="backups--ajaydwivedi"
+export BUCKET_PREFIX="pgbackrest"
+export IAM_ROLE_NAME="pgbackrest-on-ec2-access-s3-role"
+export IAM_ROLE_PERMISSIONS_POLICY_NAME="pgbackrest-on-ec2-access-s3-policy"
+export INSTANCE_PROFILE="pgbackrest-on-ec2-access-s3-profile"
 
-aws iam create-instance-profile --instance-profile-name ec2-s3-access-profile
-aws iam add-role-to-instance-profile \
-  --instance-profile-name ec2-s3-access-profile \
-  --role-name ec2-s3-access-role
+# Check whether the profile already exists and which roles it holds (NoSuchEntity = not there yet)
+aws iam get-instance-profile --instance-profile-name $INSTANCE_PROFILE
+
+# Create Instance profile, and add role to it
+aws iam create-instance-profile --instance-profile-name $INSTANCE_PROFILE
+aws iam add-role-to-instance-profile --instance-profile-name $INSTANCE_PROFILE --role-name $IAM_ROLE_NAME
 ```
 
-Checkpoint: `aws iam get-instance-profile --instance-profile-name ec2-s3-access-profile` should show your role under **Roles**.
+Checkpoint: `aws iam get-instance-profile --instance-profile-name $INSTANCE_PROFILE` should show your role under **Roles**.
 
 
 ### Step 7: Attach the profile to the instance (needs a running instance)
 
 ```bash
-# Check the instance's current profile (empty = none attached yet)
-aws ec2 describe-iam-instance-profile-associations \
-  --filters Name=instance-id,Values=i-0a05d918437ced6df
+export BUCKET="backups--ajaydwivedi"
+export BUCKET_PREFIX="pgbackrest"
+export IAM_ROLE_NAME="pgbackrest-on-ec2-access-s3-role"
+export IAM_ROLE_PERMISSIONS_POLICY_NAME="pgbackrest-on-ec2-access-s3-policy"
+export INSTANCE_PROFILE="pgbackrest-on-ec2-access-s3-profile"
+export EC2_INSTANCE_ID="i-0a05d918437ced6df"
 
-aws ec2 associate-iam-instance-profile \
-  --instance-id i-0a05d918437ced6df \
-  --iam-instance-profile Name=ec2-s3-access-profile
+# Check the instance's current profile (empty = none attached yet)
+aws ec2 describe-iam-instance-profile-associations --filters Name=instance-id,Values=$EC2_INSTANCE_ID
+
+aws ec2 associate-iam-instance-profile --instance-id $EC2_INSTANCE_ID --iam-instance-profile Name=$INSTANCE_PROFILE
+  # or
+  aws ec2 replace-iam-instance-profile-association --association-id iip-assoc-otve2v1gchfq2b1s8 --iam-instance-profile Name="$INSTANCE_PROFILE"
+
 ```
 
 This doesn't reach a running OS. The instance picks up the role through the metadata service. Creating the profile and role can take a few seconds to show up.
@@ -132,7 +183,13 @@ unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 export AWS_DEFAULT_REGION=ap-south-1
 export AWS_ENDPOINT_URL=http://floci-aws:4566
 export AWS_EC2_METADATA_SERVICE_ENDPOINT=http://floci-aws:9169
+
 aws sts get-caller-identity
+    {
+      "UserId": "AROAE1BARUOCL92XP0TQ:i-0a05d918437ced6df",
+      "Account": "000000000000",
+      "Arn": "arn:aws:sts::000000000000:assumed-role/pgbackrest-on-ec2-access-s3-role/i-0a05d918437ced6df"
+    }
 
 # For floci, add AWS_ENDPOINT_URL in profile.d
 docker exec floci-aws-ec2-i-0a05d918437ced6df sh -c \
@@ -148,10 +205,10 @@ curl -s -H "X-aws-ec2-metadata-token: $TOKEN" \
 aws sts get-caller-identity
 
 # Test the bucket
-aws s3 ls s3://my-app-bucket-demo-001
-echo "hello" > t.txt && aws s3 cp t.txt s3://my-app-bucket-demo-001/
-aws s3 cp s3://my-app-bucket-demo-001/t.txt -
-
+aws s3 ls s3://backups--ajaydwivedi
+echo "hello" > t.txt && "pgbackrest"aws s3 cp t.txt s3://backups--ajaydwivedi/
+aws s3 cp s3://backups--ajaydwivedi/t.txt -"pgbackrest"
+"pgbackrest"
 # Negative test: a bucket the role isn't allowed to use should fail with AccessDenied
 aws s3 ls s3://some-other-bucket
 ```
