@@ -96,7 +96,7 @@ Checkpoint: `aws iam get-instance-profile --instance-profile-name ec2-s3-access-
 
 ```bash
 aws ec2 associate-iam-instance-profile \
-  --instance-id i-fac8ed1cf9ab44b55 \
+  --instance-id i-0a05d918437ced6df \
   --iam-instance-profile Name=ec2-s3-access-profile
 ```
 
@@ -110,7 +110,14 @@ This doesn't reach a running OS. The instance picks up the role through the meta
 ssh root@10.0.101.15 -i ~/.ssh/floci-ssh-key.pem
 
 # For floci, update AWS_ENDPOINT_URL temporarily
-export AWS_ENDPOINT_URL=http://10.0.0.2:4566
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+export AWS_ENDPOINT_URL=http://172.19.0.2:4566
+export AWS_EC2_METADATA_SERVICE_ENDPOINT=http://172.19.0.2:9169
+aws sts get-caller-identity
+
+# For floci, add AWS_ENDPOINT_URL in profile.d
+docker exec floci-aws-ec2-i-0a05d918437ced6df sh -c \
+  "echo 'export AWS_ENDPOINT_URL=http://172.19.0.2:4566' > /etc/profile.d/floci.sh && chmod 644 /etc/profile.d/floci.sh"
 
 # Fetch an IMDSv2 token and show which role the instance has
 TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" \
