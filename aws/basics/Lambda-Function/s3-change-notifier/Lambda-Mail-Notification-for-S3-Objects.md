@@ -15,6 +15,21 @@ S3 (backups--ajaydwivedi, prefix personal/)
 Region: `ap-south-1`. AWS does not provide default SMTP credentials; the only AWS-native
 option is SES. This guide uses Gmail as requested.
 
+## Summary of steps
+
+1. **Gmail:** turn on 2-Step Verification and create an App password (section 0).
+2. **Shell:** set `SMTP_USER`, `MAIL_FROM`, `MAIL_TO` and the other variables (section 1).
+3. **Secret:** store `smtp_user` and `smtp_password` in Secrets Manager (2.2).
+4. **IAM role:** create the Lambda role with log access and read access to that one secret (2.3).
+5. **Lambda:** create the function with the environment variables, then export `LAMBDA_ARN` (2.4).
+6. **Permission:** allow S3 to invoke the function (2.5).
+7. **Bucket notification:** merge the `personal/` rule into the bucket's config (2.6).
+8. **Test:** upload and delete a file under `personal/`, then check the logs and your inbox (3).
+
+Before creating anything, run the **get / describe** command for each resource. Create it only
+if it does not exist. To change environment variables on an existing function, use "Fix Lambda
+environment variables" under section 2.4.
+
 ---
 
 ## 0. Gmail prerequisites (manual, one time)
@@ -166,6 +181,24 @@ export LAMBDA_ARN=$(aws lambda get-function-configuration --function-name "$FN_N
 ```
 
 To update code later: `aws lambda update-function-code --function-name "$FN_NAME" --zip-file fileb:///tmp/s3-change-notifier.zip`.
+
+#### Fix Lambda environment variables
+
+Updating environment variables replaces the whole set, so always include every variable.
+
+```bash
+# check the current values
+aws lambda get-function-configuration --function-name "$FN_NAME" --region "$AWS_REGION" \
+  --query 'Environment.Variables'
+
+# set all variables (values come from your shell)
+aws lambda update-function-configuration --function-name "$FN_NAME" --region "$AWS_REGION" \
+  --environment "Variables={SECRET_NAME=${SECRET_NAME},SMTP_HOST=smtp.gmail.com,SMTP_PORT=587,MAIL_FROM=${MAIL_FROM},MAIL_TO=${MAIL_TO}}"
+
+# confirm
+aws lambda get-function-configuration --function-name "$FN_NAME" --region "$AWS_REGION" \
+  --query 'Environment.Variables'
+```
 
 ### 2.5 Permission for S3 to invoke the Lambda
 
