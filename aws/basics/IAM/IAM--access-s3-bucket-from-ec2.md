@@ -29,7 +29,7 @@ aws s3api create-bucket --bucket "$BUCKET" \
 This says "the EC2 service may assume this role." It's the only thing that lets EC2 use it.
 
 ```bash
-cat > trust.json <<'EOF'
+cat > /tmp/trust.json <<'EOF'
 {
   "Version": "2012-10-17",
   "Statement": [{
@@ -56,7 +56,7 @@ export INSTANCE_PROFILE="pgbackrest-on-ec2-access-s3-profile"
 aws iam get-role --role-name $IAM_ROLE_NAME --query "Role.Arn" --output text
 aws iam get-role --role-name "$IAM_ROLE_NAME" --query "Role.AssumeRolePolicyDocument"
 
-aws iam create-role --role-name $IAM_ROLE_NAME --assume-role-policy-document file://trust.json
+aws iam create-role --role-name $IAM_ROLE_NAME --assume-role-policy-document file:///tmp/trust.json
 ```
 
 
@@ -71,7 +71,7 @@ export IAM_ROLE_NAME="pgbackrest-on-ec2-access-s3-role"
 export IAM_ROLE_PERMISSIONS_POLICY_NAME="pgbackrest-on-ec2-access-s3-policy"
 export INSTANCE_PROFILE="pgbackrest-on-ec2-access-s3-profile"
 
-cat > s3-policy.json <<EOF
+cat > /tmp/s3-policy.json <<EOF
 {
   "Version": "2012-10-17",
   "Statement": [
@@ -117,7 +117,7 @@ aws iam list-attached-role-policies --role-name $IAM_ROLE_NAME
 
 # Create policy
 POLICY_ARN=$(aws iam create-policy \
-  --policy-name $IAM_ROLE_PERMISSIONS_POLICY_NAME --policy-document file://s3-policy.json \
+  --policy-name $IAM_ROLE_PERMISSIONS_POLICY_NAME --policy-document file:///tmp/s3-policy.json \
   --query "Policy.Arn" --output text)
 echo "Created Policy ARN: $POLICY_ARN"
 
