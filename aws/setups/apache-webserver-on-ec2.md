@@ -200,7 +200,7 @@ Outputs:
     Description: Public IP Address of the Apache Web Server
     Value: !GetAtt WebServerInstance.PublicIp
 
-   WebServerAddress:
+  WebServerAddress:
     Description: URL to access the Apache Web Server
     Value: !Sub "http://${WebServerInstance.PublicIp}:80/"
 
@@ -267,10 +267,247 @@ aws cloudformation delete-stack \
   --region "$REGION" \
   --stack-name "$STACK_NAME"
 
-
 ```
 
 ## Method 3 - Using Terraform Config
+
+Save below content to `/tmp/aws/tf-ec2/main.tf`.
+
+```hcl
+terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region     = var.region
+  access_key = "test"
+  secret_key = "test"
+
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+  s3_use_path_style           = true
+
+  endpoints {
+    s3               = var.endpoint
+    sqs              = var.endpoint
+    sns              = var.endpoint
+    dynamodb         = var.endpoint
+    lambda           = var.endpoint
+    iam              = var.endpoint
+    sts              = var.endpoint
+    ssm              = var.endpoint
+    secretsmanager   = var.endpoint
+    cognitoidp       = var.endpoint
+    rds              = var.endpoint
+    cloudwatch       = var.endpoint
+    ec2              = var.endpoint
+    route53          = var.endpoint
+    appautoscaling   = var.endpoint
+    guardduty        = var.endpoint
+    elasticache      = var.endpoint
+    ecr              = var.endpoint
+    ecs              = var.endpoint
+    kms              = var.endpoint
+    kinesis          = var.endpoint
+    logs             = var.endpoint
+    events           = var.endpoint
+    sfn              = var.endpoint
+    cloudformation   = var.endpoint
+    eks              = var.endpoint
+    codebuild        = var.endpoint
+    apigateway       = var.endpoint
+    apigatewayv2     = var.endpoint
+    appconfig        = var.endpoint
+    appsync          = var.endpoint
+    athena           = var.endpoint
+    backup           = var.endpoint
+    servicediscovery = var.endpoint
+    codedeploy       = var.endpoint
+    acm              = var.endpoint
+    ses              = var.endpoint
+    scheduler        = var.endpoint
+    transfer         = var.endpoint
+    wafv2            = var.endpoint
+    cloudtrail       = var.endpoint
+    cur              = var.endpoint
+    glue             = var.endpoint
+    firehose         = var.endpoint
+    pipes            = var.endpoint
+    batch            = var.endpoint
+    neptune          = var.endpoint
+    opensearch       = var.endpoint
+  }
+}
+
+var "endpoint" {
+  type = string
+  default = "http://localhost:4566"
+}
+
+variable "region" {
+  type    = string
+  default = "ap-south-1"
+}
+
+variable "instance_name" {
+  type    = string
+  default = "webserver-1"
+}
+
+variable "instance_type" {
+  type    = string
+  default = "t2.micro"
+}
+
+variable "ami_id" {
+  type        = string
+  default     = "ami-0593d733c2fc5bd2e"
+  description = "Amazon Linux 2023 AMI ID"
+}
+
+variable "key_name" {
+  type    = string
+  default = "ssh-key"
+}
+
+variable "owner_email" {
+  type    = string
+  default = "ajay.dwivedi2007@gmail.com"
+}
+
+variable "availability_zone" {
+  type    = string
+  default = "ap-south-1a"
+}
+
+# Default VPC, subnet and default security group
+data "aws_vpc" "default" {
+  default = true
+}
+
+data "aws_subnet" "selected" {
+  vpc_id            = data.aws_vpc.default.id
+  availability_zone = var.availability_zone
+}
+
+data "aws_security_group" "default" {
+  vpc_id = data.aws_vpc.default.id
+  name   = "default"
+}
+
+resource "aws_security_group" "webserver" {
+  name        = "webserver-sg"
+  description = "SG created for ${var.instance_name} instance"
+  vpc_id      = data.aws_vpc.default.id
+
+  ingress {
+    description = "Allow SSH access"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "Allow HTTP access"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "Allow all outbound traffic"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = {
+    Name  = "webserver-sg"
+    Owner = var.owner_email
+  }
+}
+
+resource "aws_instance" "webserver" {
+  ami                         = var.ami_id
+  instance_type               = var.instance_type
+  subnet_id                   = data.aws_subnet.selected.id
+  key_name                    = var.key_name
+  associate_public_ip_address = true
+  vpc_security_group_ids = [
+    aws_security_group.webserver.id,
+    data.aws_security_group.default.id,
+  ]
+
+  user_data = <<-EOF
+    #!/bin/bash
+    sudo dnf update -y
+
+    # Install Apache web server (httpd)
+    sudo dnf install -y httpd
+    sudo systemctl start httpd
+    sudo systemctl enable httpd
+
+    # Create a simple HTML file to verify the web server is running
+    echo "<html><h1>Welcome to Apache Web Server on Amazon Linux - $(hostname)!</h1></html>" > /var/www/html/index.html
+  EOF
+
+  tags = {
+    Name  = var.instance_name
+    Owner = var.owner_email
+  }
+}
+
+output "instance_id" {
+  description = "EC2 Instance ID"
+  value       = aws_instance.webserver.id
+}
+
+output "security_group_id" {
+  description = "SG created for the instance"
+  value       = aws_security_group.webserver.id
+}
+
+output "public_ip" {
+  description = "Public IP address of the Apache web server"
+  value       = aws_instance.webserver.public_ip
+}
+
+output "web_address" {
+  description = "URL to access the Apache web server"
+  value       = "http://${aws_instance.webserver.public_ip}:80/"
+}
+```
+
+```bash
+cd /tmp/aws/terraform-ec2
+
+# Download the AWS provider and check the configuration
+terraform init
+terraform validate
+
+# Preview and deploy
+terraform plan
+terraform apply
+
+# Show outputs later
+terraform output
+
+# Clean up when finished
+terraform destroy
+```
+
+```hcl
+
+```
 
 
 
