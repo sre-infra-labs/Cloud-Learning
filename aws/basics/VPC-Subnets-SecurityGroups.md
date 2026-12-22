@@ -15,6 +15,53 @@ This note builds the same network as `tf-aws/tf-module-configure-after-rebuild/m
 | **Ingress / egress**    | Inbound and outbound rules of a security group.                                                           |
 | **DB subnet group**     | A list of subnets in at least two AZs that RDS uses to place database instances.                          |
 
+## How a security group attaches to a VPC and subnet
+
+A security group is never attached to a VPC or a subnet. It attaches to a **network interface (ENI)**, and the ENI is what lives in a subnet. The rules are enforced on that interface.
+
+```
+Security group ──(created in)──> VPC
+                                   │
+Subnet ──(is in)───────────────> VPC   (and one Availability Zone)
+                                   │
+ENI ──(placed in)──> Subnet        │
+  │                                │
+  └──(has attached)──> Security group(s)   (the group must be in the same VPC)
+  │
+Instance ──(uses)──> ENI
+```
+
+1. **Security group to VPC.** The `VpcId` you give when creating the group is permanent. The group can only be attached to network interfaces in that VPC.
+2. **ENI to subnet.** The ENI is created inside one subnet. The subnet sets the VPC and AZ, and the instance's private IP comes from the subnet's CIDR.
+3. **ENI to security group.** The group list is set on the ENI. An instance can have several ENIs, and each has its own list.
+
+The subnet and the security group never link to each other directly. The subnet only says where the interface is.
+
+Each control attaches to a different thing:
+
+| Control          | Attaches to                                                 | Stateful?                                   | Rules                                             |
+| ---------------- | ----------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------- |
+| Security group   | ENI (instances, load balancers, RDS, Lambda in a VPC)       | Yes, return traffic is allowed automatically | Allow only. No deny rules                         |
+| Network ACL      | Subnet                                                      | No, return traffic needs its own rule       | Allow and deny, checked in rule-number order      |
+| Route table      | Subnet (association)                                        | Not applicable                              | Destination routes, such as `0.0.0.0/0` to an IGW |
+
+Points that matter when you build:
+
+- **Several groups per ENI:** the rules combine. Traffic is allowed if any attached group allows it.
+- **Default group:** each VPC has a `default` group. A new ENI gets it if you don't name a group.
+- **Group as a source:** a rule can name another security group instead of a CIDR. For example, "only the web tier can reach the database" without knowing any IPs.
+- **Public subnet:** a subnet is public only because its route table sends `0.0.0.0/0` to an internet gateway. The security group still decides which ports are open.
+
+Check the attachment with:
+
+```bash
+aws ec2 describe-instances --instance-ids <id> \
+  --query 'Reservations[].Instances[].{Subnet:SubnetId,Vpc:VpcId,SGs:SecurityGroups}' --output table
+
+aws ec2 describe-network-interfaces --filters Name=attachment.instance-id,Values=<id> \
+  --query 'NetworkInterfaces[].{Eni:NetworkInterfaceId,Subnet:SubnetId,Groups:Groups[].GroupId}' --output table
+```
+
 ## Values used in this note
 
 These match the Terraform module.
